@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Explicador Universal de Código</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    
+    <style>
+        :root{--bg:#0f1724;--card:#0b1220;--muted:#9aa6bf;--accent:#60a5fa} 
+        *{box-sizing:border-box} 
+        body{font-family:Inter,Segoe UI,Roboto,system-ui; background:linear-gradient(180deg,#071028 0%,#08203a 100%); color:#e6eef8; margin:0; padding:24px} 
+        .wrap{max-width:1100px;margin:0 auto} 
+        header{display:flex;gap:16px;align-items:center;margin-bottom:18px} 
+        h1{font-size:20px;margin:0} 
+        p.lead{margin:0;color:var(--muted)} 
+        .grid{display:grid;grid-template-columns:1fr;gap:18px} 
+        .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 18px rgba(4,8,16,.6)} 
+        
+        /* A textarea deve estar visível no início (display:block é o padrão, mas garantimos aqui) */
+        textarea{width:100%;height:420px;padding:12px;border-radius:8px;border:1px solid rgba(255,255,255,.04);background:#020617;color:#dff;resize:vertical;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, 'Courier New', monospace;font-size:13px; display: block;} 
+        
+        .controls{display:flex;gap:8px;margin-top:10px;align-items:center} 
+        button{background:var(--accent);border:0;padding:8px 12px;border-radius:8px;color:#032;cursor:pointer;font-weight:600} 
+        button.secondary{background:#122433;color:var(--muted);border:1px solid rgba(255,255,255,.03)} 
+        .file-label{display:inline-block;padding:8px 10px;border-radius:8px;background:#0b2136;border:1px solid rgba(255,255,255,0.02);cursor:pointer;color:var(--muted)} 
+        
+        /* Estilos para a exibição de linha de código pelo JavaScript */
+        .line{display:flex;gap:12px;padding:6px;border-radius:6px;align-items:flex-start;cursor:pointer} 
+        .line.selected{background:rgba(96,165,250,0.15)} 
+        .ln{width:44px;flex-shrink:0;color:var(--muted);font-family:ui-monospace;font-size:13px} 
+        .code{white-space:pre-wrap;font-family:ui-monospace;background:transparent} 
+        .mode-select{margin-left:auto;} 
+        
+        /* Estilos para o painel de explicação (modal) */
+        #fullPanel{position:fixed;top:0;left:0;width:100%;height:100%;background:var(--bg);z-index:9999;display:none;flex-direction:column;overflow:auto;padding:24px;} 
+        #fullPanel h2{margin-top:0} 
+        #fullPanel .closeBtn{position:absolute;top:16px;right:16px;background:var(--accent);color:#032;padding:6px 12px;border:none;border-radius:6px;cursor:pointer} 
+        #fullPanel pre{background:rgba(255,255,255,0.05);padding:12px;border-radius:8px;overflow-x:auto} 
+        
+        @media(max-width:1000px){textarea{height:320px}}
+    </style>
+</head>
+<body>
+
+    <div class="wrap">
+        <header>
+            <h1>Explicador Universal de Código — HTML/CSS/JS</h1>
+        </header>
+        <p class="lead">Cole ou carregue seu código. Marque linhas ou tags para explicação e clique em 'Explicar selecionadas'.</p>
+
+        <div class="grid">
+            
+            <div class="card">
+                <div id="source-container">
+                    <textarea id="source" placeholder="Cole seu código HTML, CSS ou JavaScript aqui..."></textarea>
+                </div>
+                
+                <div class="controls">
+                    <button id="analyzeBtn">Explicar selecionadas</button>
+                    <button id="clearBtn" class="secondary">Limpar</button>
+
+                    <label for="fileInput" class="file-label">Carregar arquivo</label>
+                    <input type="file" id="fileInput" style="display:none;">
+
+                    <select id="mode" class="mode-select secondary">
+                        <option value="resumido">Resumido</option>
+                        <option value="detalhado">Detalhado</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="fullPanel">
+        <button class="closeBtn">Fechar</button>
+        <h2>Explicações Selecionadas</h2>
+        
+        <div id="explanations">
+            </div>
+
+        <div class="controls" style="margin-top: 24px;">
+            <button id="exportBtn">Exportar em TXT</button>
+        </div>
+    </div>
+
+    <script>
+        const sourceEl=document.getElementById('source'); 
+        const analyzeBtn=document.getElementById('analyzeBtn'); 
+        const clearBtn=document.getElementById('clearBtn'); 
+        const fileInput=document.getElementById('fileInput'); 
+        const modeSelect=document.getElementById('mode'); 
+        const fullPanel=document.getElementById('fullPanel'); 
+        const explanations=document.getElementById('explanations'); 
+        const exportBtn=document.getElementById('exportBtn'); 
+        const closeBtn=fullPanel.querySelector('.closeBtn'); 
+
+        let selectedLines=new Set();
+
+        /**
+         * Transforma o texto do textarea em linhas clicáveis e o oculta.
+         * Se o textarea estiver vazio, ele permanece visível.
+         */
+        function updateDisplay(){ 
+            const container = sourceEl.parentNode;
+            
+            // 1. Limpa as linhas de código antigas e garante que a textarea está visível
+            container.querySelectorAll('.line').forEach(line => line.remove());
+            sourceEl.style.display = 'block'; 
+
+            const initialValue = sourceEl.value.trim();
+
+            // Se a textarea estiver vazia, para aqui, mantendo-a visível
+            if (initialValue === '') {
+                selectedLines.clear(); // Garante que a seleção também esteja vazia
+                return;
+            }
+            
+            // 2. Transforma o conteúdo da textarea em um array de linhas
+            const lines = sourceEl.value.replace(/\t/g,' ').split(/\r?\n/); 
+            
+            // 3. Itera sobre cada linha para criar a visualização
+            lines.forEach((ln,idx)=>{ 
+                const lineDiv=document.createElement('div'); 
+                lineDiv.className='line'; 
+                lineDiv.dataset.index=idx; 
+                
+                const lnEl=document.createElement('div'); 
+                lnEl.className='ln'; 
+                lnEl.textContent=idx+1; 
+                
+                const codeEl=document.createElement('div'); 
+                codeEl.className='code'; 
+                codeEl.textContent=ln||'\u00A0'; 
+                
+                lineDiv.appendChild(lnEl); 
+                lineDiv.appendChild(codeEl); 
+                
+                // Se a linha estava selecionada, recria a seleção
+                if(selectedLines.has(idx)) {
+                     lineDiv.classList.add('selected'); 
+                }
+
+                // 4. Adiciona a lógica de clique para selecionar/desselecionar
+                lineDiv.addEventListener('click',()=> { 
+                    if(selectedLines.has(idx)){ 
+                        selectedLines.delete(idx); 
+                        lineDiv.classList.remove('selected'); 
+                    }else{ 
+                        selectedLines.add(idx); 
+                        lineDiv.classList.add('selected'); 
+                    } 
+                }); 
+                
+                container.insertBefore(lineDiv,sourceEl); 
+            }); 
+            
+            // 5. Oculta a textarea original somente APÓS a criação das linhas
+            sourceEl.style.display='none'; 
+        }
+
+        /**
+         * Processa o código, gera as explicações e exibe o painel.
+         * Força o processamento do código (updateDisplay) se a textarea estiver visível.
+         */
+        function analyzeSelected(){ 
+            // Se a textarea estiver visível, chame updateDisplay para processar o código
+            if(sourceEl.style.display === 'block' || sourceEl.style.display === ''){
+                updateDisplay();
+                // Verifica se o código estava vazio após o processamento
+                if (sourceEl.style.display !== 'none' && sourceEl.value.trim() === '') {
+                    alert('Cole o código antes de tentar analisar.');
+                    return;
+                }
+            }
+            
+            if(selectedLines.size===0){
+                alert('Marque pelo menos uma linha para explicar.'); 
+                return;
+            } 
+            
+            // Coleta o conteúdo real de todas as linhas exibidas
+            const rawLines=Array.from(sourceEl.parentNode.querySelectorAll('.line')).map(l=>l.querySelector('.code').textContent); 
+            
+            explanations.innerHTML=''; // Limpa explicações antigas
+            
+            // Itera sobre os índices selecionados
+            selectedLines.forEach(idx=>{ 
+                const code=rawLines[idx]; 
+                const mode=modeSelect.value; 
+                
+                const div=document.createElement('div'); 
+                div.style.marginBottom='16px'; 
+                
+                const h4=document.createElement('h4'); 
+                h4.textContent=`Linha ${idx+1}`; 
+                
+                const pre=document.createElement('pre'); 
+                // Chama a função para gerar o texto da explicação
+                pre.textContent=generateExplanation(code,mode); 
+                
+                div.appendChild(h4); 
+                div.appendChild(pre); 
+                explanations.appendChild(div); 
+            }); 
+            
+            fullPanel.style.display='flex'; // Exibe o painel
+        }
+
+        // Funçao de exemplo (mock) para gerar explicações
+        function generateExplanation(code,mode){ 
+            code=code.trim(); 
+            if(code==='') return '(linha vazia)'; 
+            let exp=''; 
+            
+            if(mode==='resumido'){ 
+                exp=`${code} → explicação resumida da linha/tag.`; 
+            }else{ 
+                exp=`${code} → explicação detalhada da linha/tag, com atributos, uso, contexto semântico e exemplo prático.\nExemplo:\n<pre>Exemplo de uso aqui</pre>`; 
+            } 
+            return exp; 
+        }
+
+        // ==========================================================
+        // LISTENERS DE EVENTOS
+        // ==========================================================
+        analyzeBtn.addEventListener('click',analyzeSelected); 
+        
+        // Ajuste: Limpa tudo e torna a textarea visível novamente
+        clearBtn.addEventListener('click',()=> { 
+            sourceEl.value=''; 
+            selectedLines.clear(); 
+            const container = sourceEl.parentNode;
+            container.querySelectorAll('.line').forEach(line => line.remove()); // Remove as linhas clicáveis
+            sourceEl.style.display = 'block'; // Torna a textarea visível novamente
+        }); 
+        
+        // Ajuste: Quando um arquivo é carregado, processa imediatamente
+        fileInput.addEventListener('change',e=> { 
+            const f=e.target.files[0]; 
+            if(!f) return; 
+            const reader=new FileReader(); 
+            reader.onload=e=> { 
+                sourceEl.value=e.target.result; 
+                updateDisplay(); 
+            }; 
+            reader.readAsText(f); 
+        }); 
+        
+        closeBtn.addEventListener('click',()=> {
+            fullPanel.style.display='none';
+        }); 
+        
+        exportBtn.addEventListener('click',()=> { 
+            let txt=''; 
+            explanations.querySelectorAll('pre').forEach(p=> { 
+                txt+=p.textContent+'\n\n'; 
+            }); 
+            
+            const blob=new Blob([txt],{type:'text/plain;charset=utf-8'}); 
+            const url=URL.createObjectURL(blob); 
+            const a=document.createElement('a'); 
+            a.href=url; 
+            a.download='explicacoes.txt'; 
+            document.body.appendChild(a); 
+            a.click(); 
+            a.remove(); 
+            URL.revokeObjectURL(url); 
+        }); 
+        
+        // **REMOVIDA A CHAMADA AUTOMÁTICA DE updateDisplay()**
+        // A textarea agora permanece visível no carregamento da página.
+    </script>
+</body>
+</html>
